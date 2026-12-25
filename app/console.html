@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tomato Live · Dispatch console</title>
+<style>
+:root{color-scheme:light;--ink:#202724;--muted:#59665e;--line:#d6dcd3;--accent:#ab3525}
+*{box-sizing:border-box}body{margin:0;background:#f4f4ed;color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+header{border-bottom:1px solid var(--line);background:#fffef9}nav,main{max-width:1080px;margin:auto;padding:18px 28px}
+nav{display:flex;align-items:center;justify-content:space-between}strong.brand{font:bold 23px Georgia;color:var(--accent)}
+a{color:var(--ink)}main{padding-top:36px}h1{font:normal clamp(34px,6vw,60px)/1 Georgia;margin:0 0 12px;letter-spacing:-.04em}
+p{color:var(--muted);margin:0 0 24px}.grid{display:grid;grid-template-columns:1.1fr 1fr;gap:16px}
+section{background:#fffef9;border:1px solid var(--line);padding:22px;border-radius:12px}
+h2{font:normal 25px Georgia;margin:0 0 16px}ol{list-style:none;padding:0;margin:0}li{padding:8px 0;border-bottom:1px solid var(--line);color:var(--muted)}li.active{color:var(--accent);font-weight:700}li.done{color:#366443}
+button{border:1px solid var(--line);border-radius:6px;padding:10px 16px;background:#fffef9;color:var(--ink);cursor:pointer;font:inherit}button.primary{background:var(--accent);color:white;border-color:var(--accent);margin-top:16px}button:disabled{opacity:.45;cursor:default}
+dl{margin:0;display:grid;grid-template-columns:90px 1fr;gap:8px}dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere;font:14px/1.6 ui-monospace,monospace}
+.panel{margin-top:16px}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:210px;overflow:auto;font-size:13px}
+@media(max-width:720px){.grid{grid-template-columns:1fr}main,nav{padding:18px}.panel{margin-top:12px}}
+</style></head><body><header><nav><strong class="brand">Tomato Live</strong><a href="/docs">API docs ↗</a></nav></header>
+<main><h1>Dispatch console</h1><p>Follow one test order from checkout to delivery on the running API.</p>
+<div class="grid"><section><h2>Test checkout</h2><ol id="steps"></ol><button class="primary" id="next">Create test actors</button>
+</section><div><section><h2>Live tracking</h2><dl><dt>Order</dt><dd id="oid">—</dd><dt>Status</dt><dd id="status">—</dd><dt>Rider</dt><dd id="rider">—</dd><dt>Position</dt><dd id="pos">—</dd><dt>ETA</dt><dd id="eta">—</dd></dl></section>
+<section class="panel"><h2>Order support</h2><button disabled id="where">Where is my order?</button> <button disabled id="why">Why is it late?</button><p id="answer" role="status"></p></section></div></div>
+<section class="panel"><h2>Request log</h2><pre id="log" aria-live="polite">Ready.</pre></section></main>
+<script>
+const el=id=>document.getElementById(id);
+let actors,order,index=0,pings,dx=0;
+const near={lat:20+Math.random()*10,lng:72+Math.random()*6}, key=crypto.randomUUID();
+const steps=['Create test actors','Place ₹249 order','Confirm mock payment','Accept in kitchen','Mark food ready','Accept dispatch offer','Pick up order','Deliver order'];
+function log(message){el('log').textContent=message+'\n'+el('log').textContent.slice(0,3500)}
+async function api(path,body,actor,extra={}){
+  const headers={'Content-Type':'application/json',...extra};
+  if(actor) headers.Authorization='Bearer '+actor.token;
+  const res=await fetch(path,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body)});
+  const data=await res.json();log(res.status+'  '+path);
+  if(!res.ok)throw Error(data.error?.message||res.statusText);return data;
+}
+function draw(){
+ el('steps').replaceChildren(...steps.map((step,i)=>{const li=document.createElement('li');li.className=i===index?'active':i<index?'done':'';
+ li.textContent=(i<index?'✓  ':'')+step;return li}));
+ el('next').textContent=steps[index]||'Start another checkout';
+}
+async function ping(){
+ dx+=0.00025;
+ await api('/api/riders/'+actors.riders[0].id+'/location',{lat:near.lat,lng:near.lng+Math.min(dx,.012)},actors.riders[0]);
+}
+async function track(){
+ const res=await fetch('/api/orders/'+order.id+'/track',{headers:{Authorization:'Bearer '+actors.customers[0].token}});
+ if(!res.ok)throw Error('Tracking returned '+res.status);
+ const reader=res.body.pipeThrough(new TextDecoderStream()).getReader();let buffer='';
+ while(true){const {value,done}=await reader.read();if(done)break;buffer+=value;
+ let end;while((end=buffer.indexOf('\n\n'))>=0){const event=buffer.slice(0,end);buffer=buffer.slice(end+2);
+ const line=event.split('\n').find(x=>x.startsWith('data:'));if(!line)continue;
+ const f=JSON.parse(line.slice(5));el('status').textContent=f.status;el('rider').textContent=f.rider_id||'Awaiting assignment';
+ el('pos').textContent=f.location?f.location.lat.toFixed(5)+', '+f.location.lng.toFixed(5):'—';
+ el('eta').textContent=f.eta_seconds===null?'Awaiting estimate':Math.ceil(f.eta_seconds/60)+' min';
+ }}
+}
+async function advance(){
+ if(index===steps.length){location.reload();return}
+ if(index===0){
+  actors=await api('/api/eval/actors',{riders:1,restaurants:1,customers:1,near,rider_capacity:2});
+  await ping();pings=setInterval(()=>ping().catch(e=>log(e.message)),5000);return;
+ }
+ const [customer,restaurant,rider]=[actors.customers[0],actors.restaurants[0],actors.riders[0]];
+ if(index===1){
+  order=await api('/api/orders',{restaurant_id:restaurant.id,total:24900,delivery_location:{lat:near.lat,lng:near.lng+.012}},customer,{'Idempotency-Key':key});
+  el('oid').textContent=order.id;el('where').disabled=el('why').disabled=false;track().catch(e=>log(e.message));return;
+ }
+ if(index===2){
+  const event={id:crypto.randomUUID(),type:'payment.succeeded',data:{order_id:order.id,amount:order.total}};
+  const stamp=Math.floor(Date.now()/1000), enc=new TextEncoder();
+  const secret=await crypto.subtle.importKey('raw',enc.encode('whsec_aiopen_r2_test'),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const bytes=await crypto.subtle.sign('HMAC',secret,enc.encode(stamp+'.'+JSON.stringify(event)));
+  const hex=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
+  await api('/api/payments/webhook',event,null,{'X-Signature':'t='+stamp+',v1='+hex});return;
+ }
+ if(index===5){
+  const path='/api/riders/'+rider.id+'/offers';
+  for(let i=0;i<12;i++){const list=await api(path,undefined,rider), offer=list.offers.find(o=>o.order_id===order.id);
+    if(offer){await api(path+'/'+offer.offer_id+'/accept',{},rider);return}
+    await new Promise(resolve=>setTimeout(resolve,500))}
+  throw Error('Waiting for a rider offer. Try again.');
+ }
+ const status={3:'ACCEPTED',4:'READY',6:'PICKED_UP',7:'DELIVERED'}[index];
+ await api('/api/orders/'+order.id+'/status',{status},index<5?restaurant:rider);if(index===7)clearInterval(pings);
+}
+el('next').onclick=async()=>{el('next').disabled=true;try{await advance();index++;draw()}catch(e){log(e.message)}finally{el('next').disabled=false}};
+for(const id of ['where','why'])el(id).onclick=async()=>{try{const result=await api('/api/support/ask',{order_id:order.id,question:el(id).textContent},actors.customers[0]);el('answer').textContent=result.answer}catch(e){log(e.message)}};
+draw();
+</script></body></html>

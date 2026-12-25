@@ -1,0 +1,9 @@
+FROM python:3.12-slim
+WORKDIR /srv/tomato
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY alembic.ini .
+COPY migrations migrations
+COPY app app
+USER nobody
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

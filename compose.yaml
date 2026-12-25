@@ -1,0 +1,46 @@
+x-api: &api
+  build: .
+  environment:
+    DATABASE_URL: postgresql://tomato:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/tomato
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    platform: linux/amd64
+    environment:
+      POSTGRES_DB: tomato
+      POSTGRES_USER: tomato
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - tomato_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tomato -d tomato"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  migrate:
+    <<: *api
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+  worker:
+    <<: *api
+    command: ["python", "-m", "app.dispatch"]
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  api:
+    <<: *api
+    environment:
+      DATABASE_URL: postgresql://tomato:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/tomato
+      JWT_SECRET: ${JWT_SECRET:?Generate JWT_SECRET as described in README.md}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?Set PAYMENT_WEBHOOK_SECRET in .env}
+      ENABLE_EVAL_ACTORS: ${ENABLE_EVAL_ACTORS:-false}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8000:8000"
+volumes:
+  tomato_data:

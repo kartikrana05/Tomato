@@ -2,7 +2,9 @@
 
 Tomato Live dispatches paid food orders to nearby riders and streams their position and ETA to customers. FastAPI serves the API, PostgreSQL/PostGIS stores orders and positions, and a separate worker processes a durable dispatch queue.
 
-Open the [test console](http://127.0.0.1:8000/) to place, pay for, cook, assign and deliver a test order. The console uses real API calls and connects to the authenticated SSE stream. For individual requests use [Swagger UI](http://127.0.0.1:8000/docs).
+Open the [test console](http://127.0.0.1:8000/) and click **Run full demo** to place, pay for, cook, assign and deliver a test order. The demo verifies an idempotent retry, unpaid acceptance rejection, rider assignment, a delivered SSE event and the grounded support response. Use **Run one step** to advance the checkout manually. The console is optional for evaluation. The console uses real API calls and connects to the authenticated SSE stream. For individual requests use [Swagger UI](http://127.0.0.1:8000/docs).
+
+Expand **Preview test actor cURL** to see the fixture payload before sending it. The request log shows the actual method, path and status. Open a row to copy its cURL, including the headers and JSON body. The latest location ping includes the sent coordinates. Copied commands can contain test tokens, and captured payment signatures expire after five minutes.
 
 ## Run locally
 
@@ -125,6 +127,14 @@ Local verification used two dispatch workers. The twelve integration tests passe
 ## Hosting and submission
 
 Build the Dockerfile. Provision persistent PostgreSQL with permission to enable PostGIS. Set `DATABASE_URL` for the migration, API and worker. Run `alembic upgrade head` once per release before starting the other processes. Start the web service using the image's default command, and a continuously running worker from the same image using `python -m app.dispatch`. Use a stable generated `JWT_SECRET`, enable `ENABLE_EVAL_ACTORS=true`, and configure the challenge's published mock value `PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test` on the API. Configure HTTPS and allow unbuffered SSE with an idle timeout longer than the 15-second heartbeat.
+
+### FastAPI Cloud with Supabase
+
+1. Create a Supabase Free project. Disable its Data API because Tomato connects directly to PostgreSQL. Enable PostGIS in the `extensions` schema. Make sure the database role's search path includes `extensions` after `public` so the migrations and queries resolve PostGIS types and functions. See [Supabase PostGIS](https://supabase.com/docs/guides/database/extensions/postgis) and [Data API settings](https://supabase.com/docs/guides/api/securing-your-api).
+2. From Supabase **Connect**, copy the **Session pooler** PostgreSQL URI for IPv4 compatibility. Keep the real password in a secret store and use SSL (`sslmode=require`, or verified TLS with Supabase's CA). Use the same database URL for the API, worker and Alembic. From the project root with dependencies installed and `DATABASE_URL` exported, run `alembic upgrade head`. See [Supabase connection modes](https://supabase.com/docs/guides/database/connecting-to-postgres/pooling-and-limits).
+3. On FastAPI Cloud, set the API variables listed above and deploy with `fastapi deploy app/main.py`. Tomato also needs an independent, continuously running `python -m app.dispatch` process. FastAPI Cloud Hobby can scale the web app to zero. Run the worker on a host that supports long-running processes, connected to the same database. Verify the hosted checkout and SSE before submitting. See [FastAPI Cloud deployment](https://fastapicloud.com/docs/fastapi-cloud-cli/deploy/) and [plan limits](https://fastapicloud.com/pricing/).
+
+Supabase Free can pause inactive projects. Check hosted availability through January 31. See [Supabase project pausing](https://supabase.com/docs/guides/platform/free-project-pausing).
 
 The repository must be public and created after the unlock. Keep the hosted API, worker and database available through January 31. Verify the public root and /docs in incognito and run the simulator against the hosted URL with `--base` before submitting. Keep .env outside Git. Production credentials belong in the host's secret store.
 

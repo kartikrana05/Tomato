@@ -110,7 +110,7 @@ curl -N -H "Authorization: Bearer $CUSTOMER_TOKEN" "$BASE/api/orders/$ORDER_ID/t
 | M7 | A local two-intent naive Bayes classifier chooses read-only support tools. Results are rendered from authorized order facts. The delay category describes the observed blocking stage. Traffic data and promised delivery times are unavailable. |
 | G1–G2 | Race integration tests and a configurable simulator that places, pays, dispatches and delivers orders using moving riders. |
 | Bonus | Per-rider location write rate limiting in PostgreSQL, shared across API instances. |
-| Deployment | Docker image, migrations and worker ready for hosting. Public URLs and hosted availability require a separate deployment. |
+| Deployment | [Public API and demo](https://tomato-live.fastapicloud.dev/) on FastAPI Cloud. Supabase hosts PostGIS and the scheduled dispatch worker. |
 
 From the project root with the local Compose stack running:
 
@@ -132,7 +132,12 @@ Build the Dockerfile. Provision persistent PostgreSQL with permission to enable 
 
 1. Create a Supabase Free project. Disable its Data API because Tomato connects directly to PostgreSQL. Enable PostGIS in the `extensions` schema. Make sure the database role's search path includes `extensions` after `public` so the migrations and queries resolve PostGIS types and functions. See [Supabase PostGIS](https://supabase.com/docs/guides/database/extensions/postgis) and [Data API settings](https://supabase.com/docs/guides/api/securing-your-api).
 2. From Supabase **Connect**, copy the **Session pooler** PostgreSQL URI for IPv4 compatibility. Keep the real password in a secret store and use SSL (`sslmode=require`, or verified TLS with Supabase's CA). Use the same database URL for the API, worker and Alembic. From the project root with dependencies installed and `DATABASE_URL` exported, run `alembic upgrade head`. See [Supabase connection modes](https://supabase.com/docs/guides/database/connecting-to-postgres/pooling-and-limits).
-3. On FastAPI Cloud, set the API variables listed above and deploy from the repository root with `fastapi deploy .` for a linked app, or pass `--app-id` for an unlinked app. Tomato also needs an independent, continuously running `python -m app.dispatch` process. FastAPI Cloud Hobby can scale the web app to zero. Run the worker on a host that supports long-running processes, connected to the same database. Verify the hosted checkout and SSE before submitting. See [FastAPI Cloud deployment](https://fastapicloud.com/docs/fastapi-cloud-cli/deploy/) and [plan limits](https://fastapicloud.com/pricing/).
+3. On FastAPI Cloud, set the API variables listed above and deploy from the repository root with `fastapi deploy .` for a linked app, or pass `--app-id` for an unlinked app. Verify the hosted checkout and SSE before submitting. See [FastAPI Cloud deployment](https://fastapicloud.com/docs/fastapi-cloud-cli/deploy/) and [plan limits](https://fastapicloud.com/pricing/).
+
+4. For hosted dispatch, apply `scripts/supabase_cron.sql` in the Supabase SQL editor after the migrations. It schedules the private `tomato_worker.dispatch_batch(64)` function every second. Each run claims up to 64 due orders. Named jobs can be reapplied safely. An hourly job keeps two hours of completed Tomato job history. Local Docker workers call the same function one order at a time.
+5. Run **Run full demo** at the public URL. Run `python3 scripts/check_offer_expiry.py --base https://tomato-live.fastapicloud.dev` to check reassignment after 33 seconds with no test traffic. The script provisions a fresh order and two riders. To stop the scheduler before rolling back its migration, call `cron.unschedule('tomato-dispatch')` and `cron.unschedule('tomato-cron-cleanup')`.
+
+Live verification: the browser demo reached DELIVERED through SSE and the support tool. In a separate two-rider test, the replacement offer was created 0.55 seconds after the first deadline. Late acceptance returned 409 and the second rider completed delivery.
 
 Supabase Free can pause inactive projects. Check hosted availability through January 31. See [Supabase project pausing](https://supabase.com/docs/guides/platform/free-project-pausing).
 

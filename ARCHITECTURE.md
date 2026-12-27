@@ -4,7 +4,7 @@
 flowchart LR
     Console[Console / evaluators] -->|HTTP + bearer JWT| API[Uvicorn + FastAPI]
     Provider[Mock provider] -->|Signed webhook| API
-    DB -->|Due orders| Worker[Dispatch workers]
+    DB -->|Due orders| Worker[Supabase Cron or local worker]
     Worker -->|Transactional offers and retries| DB
     API -->|SSE snapshots| Console
     API -->|Pooled SQL connection| DB[(PostgreSQL + PostGIS)]
@@ -44,6 +44,8 @@ Payment recording and order transitions each lock the same order row with SELECT
 
 ## Dispatch under concurrency
 
+In production, Supabase Cron invokes a private, invoker-rights SQL function once per second. Each invocation processes up to 64 orders in one short transaction. In Compose, the Python worker calls the same function with a batch size of one. The private schema keeps dispatch outside the exposed API. PostgreSQL runs the hosted worker even while FastAPI Cloud has zero replicas.
+
 The queue is a partial index on orders.dispatch_at. READY and its due time commit together. Workers claim one due order at a time with FOR UPDATE SKIP LOCKED. A crash rolls back the claim and its writes. When no rider is available the job is due again one second later. Issuing an offer sets the job's next due time to the offer's stored deadline.
 
 Candidate lookup uses ST_DWithin on indexed geography and distance ordering within 5 km. It counts live assignments and outstanding offers against capacity. Each new rider in the eligible set gets a turn in nearest-first order. Once all have been tried, the least recently offered rider is eligible again. Competing workers skip a locked rider. This can offer to a slightly farther rider while a closer one is being reserved.
@@ -62,6 +64,6 @@ The classifier scores the two supported intents using word counts with Laplace s
 
 ## Walkthrough rehearsal
 
-1. Follow READY from the status transaction to the due-order index, then through dispatch_one and the accept endpoint. Explain which lock protects the order and which lock protects the capacity count.
+1. Follow READY from the status transaction to the due-order index, then through dispatch_batch and the accept endpoint. Explain which lock protects the order and which lock protects the capacity count.
 2. Compare the worker timer with the acceptance deadline check. Demonstrate the expired-offer test with the worker scheduled late.
 3. Trace one rider ping from an authenticated route to its indexed location row, then to a tracking snapshot. Explain why an offline rider can still have a stored last position.

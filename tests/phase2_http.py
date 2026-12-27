@@ -54,6 +54,15 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(status, 201)
         self.assertNotEqual(independent["id"], responses[0][1]["id"])
 
+    def test_delivery_coordinates_on_retry(self):
+        body = dict(self.body, delivery_location={"lat": 26.123456789012345, "lng": 74.12345678901234})
+        key = str(uuid4())
+        first, order = request("/api/orders", body, self.owner, key)
+        self.assertEqual(first, 201)
+        self.assertEqual(request("/api/orders", body, self.owner, key), (200, order))
+        changed = dict(body, delivery_location={"lat": 26.125, "lng": 74.125})
+        self.assertEqual(request("/api/orders", changed, self.owner, key)[0], 409)
+
     def test_roles_and_ownership(self):
         status, order = request("/api/orders", self.body, self.owner, "roles")
         self.assertEqual(status, 201)

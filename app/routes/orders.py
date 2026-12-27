@@ -52,11 +52,15 @@ def create_order(
         if row is None:
             # READ COMMITTED gives this statement a fresh view after a competing insert commits.
             row = db.execute(text("""
-                SELECT id, status, total, rider_id, restaurant_id, ST_X(delivery_point::geometry) AS lng,
-                       ST_Y(delivery_point::geometry) AS lat FROM orders
+                SELECT id, status, total, rider_id, restaurant_id,
+                       ST_AsEWKB(delivery_point::geometry) IS NOT DISTINCT FROM
+                       ST_AsEWKB(ST_SetSRID(ST_MakePoint(:lng,:lat),4326)::geography::geometry)
+                           AS same_destination
+                FROM orders
                 WHERE customer_id = :customer_id AND idempotency_key = :key
             """), params).mappings().one()
-            if any(row[field] != params[field] for field in ("restaurant_id", "total", "lng", "lat")):
+            if (row["restaurant_id"] != body.restaurant_id or row["total"] != body.total
+                    or not row["same_destination"]):
                 raise HTTPException(409, "Idempotency key already used for a different order")
             response.status_code = 200
         return Order.model_validate(row)
